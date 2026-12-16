@@ -247,7 +247,7 @@ spec/
   colloq-session-...json  Plan-bound network-preface schema
   colloq-jev-...json    Jev choice-binding schema
 examples/
-  hello.colloq          Minimal server-to-server flow
+  hello.colloq          Early network/cell sketch (not executable, older syntax)
   hello.colloqgraph.json  The same idea as a typed incomplete graph
   generate.colloqconv.json  Executable request/stream/cancel conversation
   route.colloqconv.json     Router choice with a Jev binding (route.colloqjev.json)

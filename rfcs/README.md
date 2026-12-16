@@ -28,6 +28,10 @@ Every semantic RFC should contain:
 
 The implementation may evolve quickly. Accepted semantics require a conformance suite and at least two independent consumers before they are called stable.
 
+## Before you read an RFC
+
+Most RFCs build on the small streaming contract in [`examples/generate.colloqconv.json`](../examples/generate.colloqconv.json). Read the [worked example](../docs/example-streaming-cancel.md) first (about 10 minutes): it shows the text view of that contract, what `.colloqconv.json` is, and the commands that run it. New RFCs should open with a short "Read this first" note and one complete example on that contract before the formal sections.
+
 ## Index
 
 | RFC | Status | Title |

@@ -4,6 +4,15 @@
 - **Date:** 2026-12-01
 - **Scope:** Conversation v0 states, endpoint projection, session control frames, fault reports
 
+> **New to Colloq? Read this first.** A Colloq program is one contract for a whole
+> conversation between two roles. The compiler derives each side's state machine from it. This
+> RFC builds on one small contract, [`examples/generate.colloqconv.json`](../examples/generate.colloqconv.json):
+> a client sends a prompt, the server streams tokens until it says `done`, and the client may
+> cancel after any token. The `.colloqconv.json` file is the executable form of that contract.
+> The [worked example](../docs/example-streaming-cancel.md) shows its text view and runs it
+> (about 10 minutes). Then jump to [A complete example](#a-complete-example) below, which shows
+> the whole proposal on that one contract before the formal sections.
+
 ## Summary
 
 Today every Colloq failure is terminal. A conversation that loses its transport halfway
@@ -13,6 +22,135 @@ that both roles enter with a checkpoint, leave only through a commit barrier, an
 to a declared rescue path when a declared failure occurs inside it. The design follows the
 `checkpoint`/`rescue` blocks of Chorex, adapted to two independent hosts with no shared
 supervisor.
+
+## A complete example
+
+This section walks through the proposal end to end. Nothing in it runs yet; the outputs show
+what the prototype should print once the RFC is implemented.
+
+### 1. The contract today
+
+The text view of `examples/generate.colloqconv.json`, with the state IDs of the JSON file as
+comments:
+
+```colloq
+conversation Generate(prompt: Prompt) -> stream<Token> {
+    roles client, server
+
+    client -> server: prompt within 20ms          // state "start"
+
+    loop {
+        choice server {                           // state "decide"
+            done  { end }                         // state "end"
+            token {
+                server -> client: Token           // state "emit-token"
+                choice client {                   // state "client-action"
+                    continue { }
+                    cancel   { cancel client -> server generation; end }   // state "cancel"
+                }
+            }
+        }
+    }
+}
+```
+
+In the JSON file every one of these states also has an `on_failure` map. For example, `start`
+maps `transport.reset` to the `fail` state `transport-reset`. So today, if the link resets
+after three tokens, both sides end in `fail`. The client holds three tokens and cannot tell
+if they are a complete answer.
+
+### 2. The contract with a recovery scope
+
+The RFC adds one top-level field. The contract itself does not change:
+
+```json
+"recovery_scopes": [
+  {
+    "id": "generate-retry",
+    "entry": "start",
+    "exit": "end",
+    "rescue": "start",
+    "recover_on": ["transport.reset", "transport.timeout", "transport.uncertain"],
+    "attempts": 3,
+    "reconnect": "2s",
+    "durability": "memory",
+    "on_exhausted": "transport-failed"
+  }
+]
+```
+
+Read it as: "the region from `start` up to `end` is one unit. If the link resets, times out
+or becomes uncertain inside it, reconnect within 2 s, roll both sides back to `start`, and try
+again, at most 3 times. After that, fail as `transport-failed`."
+
+In the text view the region is everything from the prompt to `end`:
+
+```colloq
+conversation Generate(prompt: Prompt) -> stream<Token> {
+    roles client, server
+
+    // recovery scope "generate-retry" begins: both sides save a checkpoint
+    client -> server: prompt within 20ms
+    loop { ... unchanged ... }
+    // recovery scope ends at "end": both sides exchange scope.commit before they finish
+}
+```
+
+(The comments mark the region. This RFC does not propose a text syntax for scopes.)
+
+### 3. What happens when the link resets after three tokens
+
+1. Both sides enter `start` and save a checkpoint: scope `generate-retry`, attempt 1, trace
+   position 0, and a snapshot of handler state. The client's snapshot is an empty token buffer.
+2. The prompt goes out. The server streams token 1, 2, 3.
+3. The link resets while the server sends token 4. Inside the scope this is not a `fail`
+   anymore.
+4. The client reconnects within 2 s. Its session preface says
+   `resume: {conversation_instance, scope: "generate-retry", attempt: 1}`.
+5. The server answers **not committed**: it has not passed `end`.
+6. Both sides restore their checkpoint. The client's token buffer is empty again. Both go to
+   `rescue`, which is `start`, as attempt 2.
+7. The client resends the prompt, the server streams to `done`, and both sides reach `end`.
+8. At `end` each side sends `scope.commit("generate-retry", 2, trace_hash)` and waits for the
+   peer's. The hashes match, so both finish.
+
+The report keeps the rolled-back attempt, tagged, and adds the new `attempts` field:
+
+```text
+attempt 1  data client -> server: prompt
+attempt 1  select by server: token
+attempt 1  data server -> client: token      (x3)
+attempt 1  rolled back: transport.reset
+attempt 2  data client -> server: prompt
+attempt 2  select by server: token / done ...
+attempt 2  committed
+attempts: { "generate-retry": 2 }    result: end
+```
+
+### 4. What happens when the commit itself is lost
+
+This is the hard case. The server finishes the stream, both sides reach `end`, and the server
+sends its commit. The client receives it and sends its own commit, but that frame is lost
+before the server reads it, and the link drops.
+
+- The client holds the server's commit and its own. It has passed `end`.
+- The server holds only its own commit. It waits at `end`.
+
+The server reconnects and sends `resume ... attempt: 2`. The client answers **committed**. The
+client only commits after it holds the server's commit, and the server only sends its commit
+when its body is done. So the server knows its own body was complete, and it also passes `end`.
+Nobody rolls back, and the client does not get the answer twice.
+
+There is one catch in this example. Here `exit` is `end`, so once the client passes `end` its
+conversation is over, and Runtime semantics says a commit record is kept only "until the
+conversation ends". Read literally, the client has already dropped the record when the server's
+resume arrives, and the server ends in `scope.unresolved`. For the answer above to hold, a
+commit record at `end` has to outlive the conversation for at least `reconnect`. This is listed
+under Open questions.
+
+If the server cannot reach the client within `reconnect`, it ends in `scope.unresolved`, a new
+terminal failure. A restarted client (process crash, not only a lost link) can answer the resume
+only with `durability: durable`.
 
 ## Motivation and concrete workloads
 
@@ -142,7 +280,7 @@ A retry scope around the generation loop in `examples/generate.colloqconv.json`:
 ```json
 "recovery_scopes": [
   {
-    "id": "generation",
+    "id": "generate-retry",
     "entry": "start",
     "exit": "end",
     "rescue": "start",
@@ -158,7 +296,11 @@ A retry scope around the generation loop in `examples/generate.colloqconv.json`:
 After a reset mid-stream, both roles restore their checkpoints. The client's token buffer
 is empty again, the client resends the prompt, and the trace shows attempt 1 (rolled back)
 and attempt 2 (committed). The body states then drop their `on_failure` entries for the three
-recovered failures.
+recovered failures. [A complete example](#a-complete-example) walks through this run step by step.
+
+The scope ID is `generate-retry`, not `generation`, because the `cancel` state of the same file
+already uses `generation` as its cancel scope. A recovery scope and a cancel scope are different
+things and should not share a name.
 
 ## Compatibility and migration
 
@@ -201,6 +343,10 @@ stays at `0.1.0` until the schema change lands, then moves to `0.2.0`.
 
 ## Open questions
 
+- When `exit` is the `end` state, how long does an endpoint keep its commit record after the
+  conversation ends? Without a rule, a lost commit frame at `end` leaves the peer in
+  `scope.unresolved` (see [A complete example](#a-complete-example), part 4). One candidate:
+  keep it for the scope's `reconnect` deadline.
 - Should commit frames be semantic transitions, so the trace proves the barrier?
 - What is the snapshot format for `durable` scopes, and who stores it?
 - Can scopes nest, with an inner rollback that leaves the outer checkpoint alone?
