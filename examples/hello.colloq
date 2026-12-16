@@ -1,4 +1,7 @@
 // Illustrative Colloq syntax. This file is not executable yet.
+// Early design sketch in the network/cell syntax of docs/language.md. The current model is
+// one conversation per contract: start with docs/example-streaming-cancel.md and
+// examples/generate.colloqconv.json, which run today.
 
 type Message {
     id: u128

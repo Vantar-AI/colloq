@@ -6,7 +6,7 @@ Colloq should reuse existing work and earn every new abstraction. No single comp
 |---|---|---|---|
 | Process calculi | π-calculus, CSP | Computation as communication; channel mobility; behavioral equivalence | Compile the theory into AI-authored, content-addressed server conversations |
 | Session types | Binary and multiparty session types | Typed sequences, choices, dual endpoints, global-to-local projection | Add adaptive wire plans, tensors, capabilities, and governed evolution |
-| Choreographic programming | Choral, HasChor | Write one global interaction and generate each endpoint | Make the choreography the canonical machine-editable graph and runtime wire contract |
+| Choreographic programming | Choral, HasChor, Chorex | Write one global interaction and generate each endpoint; Chorex adds checkpoint/rescue recovery (see RFC-0009) | Make the choreography the canonical machine-editable graph and runtime wire contract |
 | Content-addressed languages | Unison | Definitions identified by syntax-tree content; names as metadata | Extend content identity across distributed contracts, plans, and evolutionary history |
 | Structural/live programming | Hazel/Hazelnut | Typed holes, meaningful incomplete programs, typed edit actions | Make structural editing native to AI-authored distributed graphs |
 | Fault-tolerant actors | Erlang/OTP, Pony, Orleans | Supervision, isolation, messaging, capabilities | Tensor-aware placement, data movement, and evolutionary contracts |
